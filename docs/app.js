@@ -153,6 +153,7 @@ const state = {
   videoTrack: null,
   detector: null,
   detectorEngine: null,
+  detectorPromise: null,
   scanTimer: null,
   scanBusy: false,
   lastSentPayload: null,
@@ -340,6 +341,8 @@ function enterHostRoom(roomId, hostToken) {
   setView("host");
   renderHostState();
   connectWs();
+  // Preload QR scanner engine in background while user shares the room link
+  ensureDetector().catch(() => {});
 }
 
 function renderHostState() {
@@ -370,35 +373,111 @@ function pushPayload(payload, force = false) {
 // ---------------------------------------------------------------------------
 // Scanner (Native BarcodeDetector -> zxing-wasm ponyfill, ROI crop, zoom)
 // ---------------------------------------------------------------------------
-async function ensureDetector() {
-  if (state.detector) return state.detector;
+function updateEngineProgress({ visible, label, pct, isError = false }) {
+  const wrap = $("engine-progress-wrap");
+  if (!wrap) return;
+  wrap.classList.toggle("hidden", !visible);
+  wrap.classList.toggle("error", Boolean(isError));
+  if (label !== undefined) $("engine-progress-label").textContent = label;
+  if (pct !== undefined) {
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    $("engine-progress-pct").textContent = `${clamped}%`;
+    $("engine-progress-bar").style.width = `${clamped}%`;
+  }
+  if (state.scanning && label) {
+    $("scanner-engine-tag").textContent = pct !== undefined && pct < 100 ? `${label} ${Math.round(pct)}%` : label;
+  }
+}
 
-  if ("BarcodeDetector" in window) {
-    try {
-      const formats = await window.BarcodeDetector.getSupportedFormats();
-      if (Array.isArray(formats) && formats.includes("qr_code")) {
-        state.detector = new window.BarcodeDetector({ formats: ["qr_code"] });
-        state.detectorEngine = "原生引擎";
-        return state.detector;
-      }
-    } catch {
-      // Fall through to zxing-wasm
-    }
+async function fetchWasmWithProgress(url, onProgress) {
+  const resp = await fetch(url);
+  if (!resp.ok) {
+    throw new Error(`加载扫码引擎失败 (${resp.status})`);
+  }
+  const headerLen = Number(resp.headers.get("content-length") || 0);
+  // Fallback to known raw size (~958 KB) if server uses chunked encoding without Content-Length
+  const totalBytes = headerLen > 0 ? headerLen : 958792;
+
+  if (!resp.body || typeof resp.body.getReader !== "function") {
+    onProgress(50);
+    const buf = await resp.arrayBuffer();
+    onProgress(100);
+    return buf;
   }
 
-  await prepareZXingModule({
-    overrides: {
-      locateFile: (path, prefix) => {
-        if (path.endsWith(".wasm")) {
-          return new URL("./vendor/zxing_reader.wasm", import.meta.url).href;
+  const reader = resp.body.getReader();
+  const chunks = [];
+  let loaded = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    loaded += value.byteLength;
+    const pct = Math.min(96, (loaded / Math.max(totalBytes, loaded)) * 96);
+    onProgress(pct, loaded, totalBytes);
+  }
+  const merged = new Uint8Array(loaded);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  onProgress(98, loaded, loaded);
+  return merged.buffer;
+}
+
+async function ensureDetector() {
+  if (state.detector) return state.detector;
+  if (state.detectorPromise) return state.detectorPromise;
+
+  state.detectorPromise = (async () => {
+    if ("BarcodeDetector" in window) {
+      try {
+        const formats = await window.BarcodeDetector.getSupportedFormats();
+        if (Array.isArray(formats) && formats.includes("qr_code")) {
+          state.detector = new window.BarcodeDetector({ formats: ["qr_code"] });
+          state.detectorEngine = "原生引擎";
+          updateEngineProgress({ visible: false });
+          return state.detector;
         }
-        return prefix + path;
-      },
-    },
+      } catch {
+        // Fall through to zxing-wasm
+      }
+    }
+
+    updateEngineProgress({ visible: true, label: "正在下载扫码引擎...", pct: 2 });
+    const wasmUrl = new URL("./vendor/zxing_reader.wasm", import.meta.url).href;
+    const wasmBinary = await fetchWasmWithProgress(wasmUrl, (pct, loaded, total) => {
+      const kbText = loaded ? ` (${Math.round(loaded / 1024)}/${Math.round(Math.max(total, loaded) / 1024)} KB)` : "";
+      updateEngineProgress({ visible: true, label: `正在下载扫码引擎${kbText}`, pct });
+    });
+
+    updateEngineProgress({ visible: true, label: "正在初始化扫码引擎...", pct: 99 });
+    await prepareZXingModule({
+      overrides: { wasmBinary },
+      fireImmediately: true,
+    });
+    state.detector = new ZXingBarcodeDetector({ formats: ["qr_code"] });
+    state.detectorEngine = "WASM 引擎";
+    updateEngineProgress({ visible: true, label: "扫码引擎已就绪", pct: 100 });
+    setTimeout(() => {
+      if (state.detector) {
+        updateEngineProgress({ visible: false });
+      }
+    }, 1200);
+    return state.detector;
+  })().catch((err) => {
+    state.detectorPromise = null;
+    updateEngineProgress({
+      visible: true,
+      label: `扫码引擎加载失败：${err && err.message ? err.message : "请刷新重试"}`,
+      pct: 0,
+      isError: true,
+    });
+    throw err;
   });
-  state.detector = new ZXingBarcodeDetector({ formats: ["qr_code"] });
-  state.detectorEngine = "WASM 引擎";
-  return state.detector;
+
+  return state.detectorPromise;
 }
 
 async function acquireWakeLock() {
@@ -429,20 +508,17 @@ async function startScanner() {
 
   $("scanner-idle").classList.add("hidden");
   $("scanner-active").classList.remove("hidden");
-  $("scanner-engine-tag").textContent = "启动摄像头...";
+  $("scanner-engine-tag").textContent = state.detector ? `${state.detectorEngine} · 就绪` : "加载扫码引擎中...";
 
   try {
-    const [stream] = await Promise.all([
-      navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {
-          facingMode: { ideal: "environment" },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        },
-      }),
-      ensureDetector(),
-    ]);
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        facingMode: { ideal: "environment" },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
+    });
 
     state.stream = stream;
     const video = $("scanner-video");
@@ -454,8 +530,11 @@ async function startScanner() {
     setupCameraCapabilities(track);
 
     state.scanning = true;
-    $("scanner-engine-tag").textContent = state.detectorEngine || "扫码中";
     acquireWakeLock();
+
+    await ensureDetector();
+    if (!state.scanning) return;
+    $("scanner-engine-tag").textContent = `${state.detectorEngine} · 扫码中`;
     scheduleNextScan();
   } catch (err) {
     stopScanner();
@@ -526,6 +605,11 @@ async function scanOneFrame() {
     const results = await state.detector.detect(roiCanvas);
     if (Array.isArray(results) && results.length > 0) {
       const value = (results[0].rawValue || "").trim();
+      const box = $("scan-box");
+      if (box) {
+        box.classList.add("detected");
+        setTimeout(() => box.classList.remove("detected"), 300);
+      }
       if (value && value !== state.lastSentPayload) {
         pushPayload(value, false);
         showToast("已识别并推送新二维码", 1400);

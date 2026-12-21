@@ -76,6 +76,16 @@
 
       <!-- 扫码区域 -->
       <div class="card scanner-card">
+        <div id="engine-progress-wrap" class="engine-progress-wrap hidden">
+          <div class="engine-progress-head">
+            <span id="engine-progress-label">正在加载扫码引擎...</span>
+            <span id="engine-progress-pct">0%</span>
+          </div>
+          <div class="engine-progress-track">
+            <div id="engine-progress-bar" class="engine-progress-bar"></div>
+          </div>
+        </div>
+
         <div id="scanner-idle" class="scanner-idle">
           <div class="scanner-idle-icon">📷</div>
           <div class="scanner-idle-text">分享好链接后，点击下方按钮开启后置摄像头</div>
@@ -86,7 +96,7 @@
           <div class="video-wrap">
             <video id="scanner-video" playsinline webkit-playsinline muted autoplay></video>
             <div class="scan-overlay">
-              <div class="scan-box">
+              <div id="scan-box" class="scan-box">
                 <span class="corner tl"></span>
                 <span class="corner tr"></span>
                 <span class="corner bl"></span>
