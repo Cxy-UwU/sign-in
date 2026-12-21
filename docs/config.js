@@ -5,5 +5,5 @@
 // 3. 也可以通过 URL 参数临时覆盖后端地址用于调试，例如 ?backend=https://ws.yourdomain.com
 
 window.APP_CONFIG = {
-  PRODUCTION_BACKEND_URL: "",
+  PRODUCTION_BACKEND_URL: "https://qd-api.ill-formed.com",
 };
