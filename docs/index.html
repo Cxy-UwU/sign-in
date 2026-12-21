@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="format-detection" content="telephone=no" />
+  <title>动态码同步</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <main class="app-shell">
+    <!-- ==================== 首页 ==================== -->
+    <section id="view-home" class="view">
+      <header class="hero">
+        <div class="hero-badge">实时同步 · 手机端</div>
+        <h1>动态二维码转发</h1>
+        <p class="hero-sub">现场扫码实时推送，远程自动跳转或实时重绘二维码</p>
+      </header>
+
+      <div class="card action-card">
+        <p class="card-desc">创建房间并分享链接，开启后置摄像头持续扫描动态二维码。</p>
+        <button id="btn-create-room" class="btn btn-primary btn-lg" type="button">
+          现场扫描
+        </button>
+      </div>
+
+      <div class="card action-card">
+        <div class="card-title">加入房间</div>
+        <p class="card-desc">输入 6 位房间码加入，或直接打开分享链接进入。</p>
+        <form id="form-join-room" class="join-row" autocomplete="off">
+          <input
+            id="input-room-code"
+            class="input-code"
+            type="text"
+            inputmode="numeric"
+            pattern="[0-9]*"
+            maxlength="6"
+            placeholder="输入 6 位房间码"
+            aria-label="房间码"
+          />
+          <button id="btn-join-room" class="btn btn-secondary" type="submit">加入</button>
+        </form>
+      </div>
+
+      <p id="home-backend-hint" class="muted-note hidden"></p>
+    </section>
+
+    <!-- ==================== 扫描端视图 ==================== -->
+    <section id="view-host" class="view hidden">
+      <header class="topbar">
+        <button id="btn-host-leave" class="btn-icon" type="button" aria-label="返回首页">← 退出</button>
+        <div class="room-pill" id="host-room-pill" title="点击复制房间码">
+          <span class="room-pill-label">房间</span>
+          <strong id="host-room-code">------</strong>
+        </div>
+        <div class="status-group">
+          <span id="host-conn-dot" class="dot dot-warn"></span>
+          <span id="host-viewer-count" class="pill-count">在线 0 人</span>
+        </div>
+      </header>
+
+      <!-- 分享卡片 -->
+      <div class="card share-card">
+        <div class="share-row">
+          <div>
+            <div class="card-title-sm">分享房间</div>
+            <div class="share-tip">复制链接发给好友，或点右上角 <strong>···</strong> 直接转发本页</div>
+          </div>
+          <button id="btn-share-link" class="btn btn-primary btn-sm" type="button">分享链接</button>
+        </div>
+      </div>
+
+      <!-- 扫码区域 -->
+      <div class="card scanner-card">
+        <div id="scanner-idle" class="scanner-idle">
+          <div class="scanner-idle-icon">📷</div>
+          <div class="scanner-idle-text">分享好链接后，点击下方按钮开启后置摄像头</div>
+          <button id="btn-start-scan" class="btn btn-primary btn-lg" type="button">开始扫码</button>
+        </div>
+
+        <div id="scanner-active" class="scanner-active hidden">
+          <div class="video-wrap">
+            <video id="scanner-video" playsinline webkit-playsinline muted autoplay></video>
+            <div class="scan-overlay">
+              <div class="scan-box">
+                <span class="corner tl"></span>
+                <span class="corner tr"></span>
+                <span class="corner bl"></span>
+                <span class="corner br"></span>
+              </div>
+              <div class="scan-hint">请将动态二维码对准框内</div>
+            </div>
+            <div id="scanner-engine-tag" class="engine-tag">初始化中...</div>
+          </div>
+
+          <div id="camera-controls" class="camera-controls">
+            <div id="zoom-control-wrap" class="zoom-wrap hidden">
+              <label for="zoom-slider">变焦 <span id="zoom-value">1.0x</span></label>
+              <input id="zoom-slider" type="range" min="1" max="5" step="0.1" value="1" />
+            </div>
+            <div class="camera-btn-row">
+              <button id="btn-toggle-torch" class="btn btn-ghost btn-sm hidden" type="button">手电筒</button>
+              <button id="btn-stop-scan" class="btn btn-danger-soft btn-sm" type="button">暂停扫码</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 最近推送记录 -->
+      <div class="card status-card">
+        <div class="status-card-head">
+          <span class="card-title-sm">最近推送</span>
+          <span id="host-push-meta" class="meta-badge">尚未扫码</span>
+        </div>
+        <div id="host-latest-preview" class="payload-preview">等待识别二维码...</div>
+        <div class="status-card-actions">
+          <button id="btn-resend-latest" class="btn btn-ghost btn-sm" type="button" disabled>重发当前码</button>
+        </div>
+      </div>
+
+      <!-- 本地联调模拟推送（折叠，不影响正常使用） -->
+      <details class="card debug-card">
+        <summary>测试工具：手动推送模拟链接</summary>
+        <form id="form-mock-push" class="mock-form">
+          <input
+            id="input-mock-url"
+            class="input-text"
+            type="text"
+            placeholder="输入任意测试 URL（如 https://example.com/?t=1）"
+          />
+          <button class="btn btn-secondary btn-sm" type="submit">发送测试码</button>
+        </form>
+      </details>
+    </section>
+
+    <!-- ==================== 接收端视图 ==================== -->
+    <section id="view-viewer" class="view hidden">
+      <header class="topbar">
+        <button id="btn-viewer-leave" class="btn-icon" type="button" aria-label="退出房间">← 退出</button>
+        <div class="room-pill">
+          <span class="room-pill-label">房间</span>
+          <strong id="viewer-room-code">------</strong>
+        </div>
+        <div class="status-group">
+          <span id="viewer-conn-dot" class="dot dot-warn"></span>
+          <span id="viewer-host-status" class="pill-count">连接中...</span>
+        </div>
+      </header>
+
+      <!-- 自动跳转卡片 -->
+      <div class="card viewer-mode-card">
+        <div class="card-title">自动跳转</div>
+        <p class="card-desc">开启后会等待<strong>下一个新扫到的链接</strong>，收到后立即自动跳转。</p>
+        <div id="auto-jump-idle">
+          <button id="btn-arm-jump" class="btn btn-primary btn-lg" type="button">开启自动跳转</button>
+        </div>
+        <div id="auto-jump-armed" class="armed-box hidden">
+          <div class="armed-pulse">
+            <span class="pulse-ring"></span>
+            <span>正在等待下一个新二维码...</span>
+          </div>
+          <button id="btn-cancel-jump" class="btn btn-danger-soft btn-sm" type="button">取消等待</button>
+        </div>
+      </div>
+
+      <!-- 显示二维码卡片 -->
+      <div class="card viewer-mode-card">
+        <div class="qr-card-head">
+          <div>
+            <div class="card-title">实时二维码</div>
+            <p class="card-desc">将最新收到的内容重绘成二维码，微信内可长按识别或用另一台手机扫码。</p>
+          </div>
+          <button id="btn-toggle-qr" class="btn btn-secondary btn-sm" type="button">显示二维码</button>
+        </div>
+
+        <div id="live-qr-panel" class="live-qr-panel hidden">
+          <div id="live-qr-frame" class="qr-frame">
+            <img id="live-qr-img" class="qr-img hidden" alt="实时动态二维码" />
+            <div id="live-qr-empty" class="qr-empty">等待扫描端推送二维码...</div>
+          </div>
+          <div class="qr-meta-row">
+            <span id="live-qr-age" class="meta-badge">暂无数据</span>
+            <span class="qr-tip">长按图片识别 / 另一台设备扫码</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 最近推送与手动打开 -->
+      <div class="card status-card">
+        <div class="status-card-head">
+          <span class="card-title-sm">最近一次推送</span>
+          <span id="viewer-latest-age" class="meta-badge">暂无</span>
+        </div>
+        <div id="viewer-latest-preview" class="payload-preview">等待扫描端开始扫码...</div>
+        <div class="status-card-actions">
+          <a
+            id="link-open-latest"
+            class="btn btn-ghost btn-sm hidden"
+            href="#"
+            rel="noreferrer noopener"
+            target="_self"
+          >立即打开当前码</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="./config.js"></script>
+  <script src="./vendor/qrcode.js"></script>
+  <script src="./vendor/qrcode_UTF8.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
