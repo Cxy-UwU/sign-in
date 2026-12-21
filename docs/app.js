@@ -151,7 +151,6 @@ const state = {
   scanning: false,
   stream: null,
   videoTrack: null,
-  torchOn: false,
   detector: null,
   detectorEngine: null,
   scanTimer: null,
@@ -470,10 +469,7 @@ async function startScanner() {
 
 function setupCameraCapabilities(track) {
   const zoomWrap = $("zoom-control-wrap");
-  const torchBtn = $("btn-toggle-torch");
   zoomWrap.classList.add("hidden");
-  torchBtn.classList.add("hidden");
-  state.torchOn = false;
 
   if (!track || typeof track.getCapabilities !== "function") return;
   let caps;
@@ -493,16 +489,11 @@ function setupCameraCapabilities(track) {
     $("zoom-value").textContent = `${Number(initialZoom).toFixed(1)}x`;
     zoomWrap.classList.remove("hidden");
   }
-
-  if (caps.torch) {
-    torchBtn.classList.remove("hidden");
-    torchBtn.textContent = "手电筒";
-  }
 }
 
 function scheduleNextScan() {
   if (!state.scanning) return;
-  state.scanTimer = setTimeout(scanOneFrame, 180);
+  state.scanTimer = setTimeout(scanOneFrame, 240);
 }
 
 async function scanOneFrame() {
@@ -524,7 +515,7 @@ async function scanOneFrame() {
     const side = Math.floor(Math.min(vw, vh) * 0.68);
     const sx = Math.floor((vw - side) / 2);
     const sy = Math.floor((vh - side) / 2);
-    const targetSize = Math.min(side, 640);
+    const targetSize = Math.min(side, 480);
 
     if (roiCanvas.width !== targetSize || roiCanvas.height !== targetSize) {
       roiCanvas.width = targetSize;
@@ -553,7 +544,6 @@ function stopScanner() {
   clearTimeout(state.scanTimer);
   state.scanTimer = null;
   state.scanBusy = false;
-  state.torchOn = false;
   releaseWakeLock();
 
   if (state.stream) {
@@ -796,18 +786,6 @@ $("zoom-slider").addEventListener("input", async (e) => {
     } catch {
       // Some devices reject rapid zoom updates
     }
-  }
-});
-
-$("btn-toggle-torch").addEventListener("click", async () => {
-  if (!state.videoTrack || typeof state.videoTrack.applyConstraints !== "function") return;
-  state.torchOn = !state.torchOn;
-  try {
-    await state.videoTrack.applyConstraints({ advanced: [{ torch: state.torchOn }] });
-    $("btn-toggle-torch").textContent = state.torchOn ? "关闭手电筒" : "手电筒";
-  } catch {
-    state.torchOn = !state.torchOn;
-    showToast("当前设备不支持网页控制手电筒");
   }
 });
 
