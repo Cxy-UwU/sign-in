@@ -158,6 +158,8 @@ const state = {
   scanBusy: false,
   lastSentPayload: null,
   wakeLock: null,
+  zoomMode: "digital",
+  digitalZoom: 1,
 };
 
 // ---------------------------------------------------------------------------
@@ -515,8 +517,8 @@ async function startScanner() {
       audio: false,
       video: {
         facingMode: { ideal: "environment" },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
+        width: { ideal: 3840 },
+        height: { ideal: 2160 },
       },
     });
 
@@ -546,28 +548,48 @@ async function startScanner() {
   }
 }
 
+function applyDigitalZoom(val) {
+  state.digitalZoom = val;
+  const video = $("scanner-video");
+  if (video) {
+    video.style.transform = val > 1 ? `scale(${val})` : "";
+  }
+}
+
 function setupCameraCapabilities(track) {
   const zoomWrap = $("zoom-control-wrap");
-  zoomWrap.classList.add("hidden");
+  const slider = $("zoom-slider");
+  const valueEl = $("zoom-value");
 
-  if (!track || typeof track.getCapabilities !== "function") return;
-  let caps;
-  try {
-    caps = track.getCapabilities();
-  } catch {
-    return;
+  let caps = null;
+  if (track && typeof track.getCapabilities === "function") {
+    try {
+      caps = track.getCapabilities();
+    } catch {
+      caps = null;
+    }
   }
 
-  if (caps.zoom && caps.zoom.max > caps.zoom.min) {
-    const slider = $("zoom-slider");
+  if (caps && caps.zoom && caps.zoom.max > caps.zoom.min) {
+    state.zoomMode = "hardware";
+    applyDigitalZoom(1);
     slider.min = String(caps.zoom.min);
     slider.max = String(Math.min(caps.zoom.max, 6));
     slider.step = String(caps.zoom.step || 0.1);
     const initialZoom = Math.min(Math.max(1, caps.zoom.min), caps.zoom.max);
     slider.value = String(initialZoom);
-    $("zoom-value").textContent = `${Number(initialZoom).toFixed(1)}x`;
-    zoomWrap.classList.remove("hidden");
+    valueEl.textContent = `${Number(initialZoom).toFixed(1)}x`;
+  } else {
+    state.zoomMode = "digital";
+    slider.min = "1";
+    slider.max = "4";
+    slider.step = "0.1";
+    slider.value = "1";
+    valueEl.textContent = "1.0x";
+    applyDigitalZoom(1);
   }
+
+  zoomWrap.classList.remove("hidden");
 }
 
 function scheduleNextScan() {
@@ -588,13 +610,15 @@ async function scanOneFrame() {
 
   state.scanBusy = true;
   try {
-    // Center ROI crop (68% of shorter dimension) to focus on distant projector QR & save CPU
+    // Center ROI crop (68% of shorter dimension, narrowed by digitalZoom when hardware zoom is unavailable)
     const vw = video.videoWidth;
     const vh = video.videoHeight;
-    const side = Math.floor(Math.min(vw, vh) * 0.68);
+    const zoomFactor = state.zoomMode === "digital" ? Math.max(1, state.digitalZoom) : 1;
+    const baseSide = Math.min(vw, vh) * 0.68;
+    const side = Math.max(80, Math.floor(baseSide / zoomFactor));
     const sx = Math.floor((vw - side) / 2);
     const sy = Math.floor((vh - side) / 2);
-    const targetSize = Math.min(side, 480);
+    const targetSize = Math.min(side, 1080);
 
     if (roiCanvas.width !== targetSize || roiCanvas.height !== targetSize) {
       roiCanvas.width = targetSize;
@@ -605,12 +629,12 @@ async function scanOneFrame() {
     const results = await state.detector.detect(roiCanvas);
     if (Array.isArray(results) && results.length > 0) {
       const value = (results[0].rawValue || "").trim();
-      const box = $("scan-box");
-      if (box) {
-        box.classList.add("detected");
-        setTimeout(() => box.classList.remove("detected"), 300);
-      }
       if (value && value !== state.lastSentPayload) {
+        const box = $("scan-box");
+        if (box) {
+          box.classList.add("detected");
+          setTimeout(() => box.classList.remove("detected"), 300);
+        }
         pushPayload(value, false);
         showToast("已识别并推送新二维码", 1400);
       }
@@ -637,6 +661,7 @@ function stopScanner() {
     state.stream = null;
   }
   state.videoTrack = null;
+  applyDigitalZoom(1);
   const video = $("scanner-video");
   if (video) video.srcObject = null;
 
@@ -864,12 +889,14 @@ $("btn-stop-scan").addEventListener("click", stopScanner);
 $("zoom-slider").addEventListener("input", async (e) => {
   const val = Number(e.target.value);
   $("zoom-value").textContent = `${val.toFixed(1)}x`;
-  if (state.videoTrack && typeof state.videoTrack.applyConstraints === "function") {
+  if (state.zoomMode === "hardware" && state.videoTrack && typeof state.videoTrack.applyConstraints === "function") {
     try {
       await state.videoTrack.applyConstraints({ advanced: [{ zoom: val }] });
     } catch {
       // Some devices reject rapid zoom updates
     }
+  } else {
+    applyDigitalZoom(val);
   }
 });
 
