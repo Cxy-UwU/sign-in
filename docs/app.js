@@ -396,9 +396,11 @@ async function fetchWasmWithProgress(url, onProgress) {
   if (!resp.ok) {
     throw new Error(`加载扫码引擎失败 (${resp.status})`);
   }
+  const RAW_WASM_BYTES = 958792;
+  const contentEncoding = resp.headers.get("content-encoding");
   const headerLen = Number(resp.headers.get("content-length") || 0);
-  // Fallback to known raw size (~958 KB) if server uses chunked encoding without Content-Length
-  const totalBytes = headerLen > 0 ? headerLen : 958792;
+  // reader.read() returns decompressed bytes, while Content-Length may reflect gzip/br transfer size
+  const totalBytes = !contentEncoding && headerLen >= RAW_WASM_BYTES ? headerLen : RAW_WASM_BYTES;
 
   if (!resp.body || typeof resp.body.getReader !== "function") {
     onProgress(50);
